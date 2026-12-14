@@ -4,13 +4,13 @@ Plugin Name: Shortcoder
 Plugin URI: https://www.aakashweb.com/wordpress-plugins/shortcoder/
 Description: Shortcoder plugin allows to create a custom shortcodes for HTML, JavaScript and other snippets. Now the shortcodes can be used in posts/pages and the snippet will be replaced in place.
 Author: Aakash Chakravarthy
-Version: 6.6
+Version: 6.7
 Author URI: https://www.aakashweb.com/
 Text Domain: shortcoder
 Domain Path: /languages
 */
 
-define( 'SC_VERSION', '6.6' );
+define( 'SC_VERSION', '6.7' );
 define( 'SC_PATH', plugin_dir_path( __FILE__ ) ); // All have trailing slash
 define( 'SC_URL', plugin_dir_url( __FILE__ ) );
 define( 'SC_ADMIN_URL', trailingslashit( plugin_dir_url( __FILE__ ) . 'admin' ) );
@@ -246,18 +246,24 @@ final class Shortcoder{
         $params = array_change_key_case( $params, CASE_LOWER );
         $general_settings = self::get_settings();
 
-        preg_match_all('/%%([a-zA-Z0-9_\-]+)\:?(.*?)%%/', $content, $matches);
+        preg_match_all('/%%([a-zA-Z0-9_\-]+)\:?(.*?)%%/', $content, $matches, PREG_OFFSET_CAPTURE);
 
-        $cp_tags = $matches[0];
-        $cp_names = $matches[1];
-        $cp_defaults = $matches[2];
-        $to_replace = array();
+        $replaced_content = '';
+        $content_position = 0;
+        $context_position = 0;
+        $in_tag = false;
+        $quote = '';
+        $in_comment = false;
 
-        for( $i = 0; $i < count( $cp_names ); $i++ ){
+        for( $i = 0; $i < count( $matches[0] ); $i++ ){
 
-            $name = strtolower( $cp_names[ $i ] );
-            $default = $cp_defaults[ $i ];
+            $tag = $matches[0][ $i ][0];
+            $tag_position = $matches[0][ $i ][1];
+            $name = strtolower( $matches[1][ $i ][0] );
+            $default = $matches[2][ $i ][0];
             $value = '';
+
+            $replaced_content .= substr( $content, $content_position, $tag_position - $content_position );
 
             if( array_key_exists( $name, $params ) ){
                 $value = $params[ $name ];
@@ -274,17 +280,27 @@ final class Shortcoder{
                     $value = wp_kses_post( $value );
                 }
 
+                if ( $value != '' && ( strpos( $value, '"' ) !== false || strpos( $value, "'" ) !== false ) ) {
+                    self::update_html_context( $content, $context_position, $tag_position, $in_tag, $quote, $in_comment );
+                    $context_position = $tag_position + strlen( $tag );
+                    if ( $in_tag && $quote != '' ) {
+                        $value = esc_attr( $value );
+                    }
+                }
+
             }
 
             if( $value == '' ){
-                array_push( $to_replace, $default );
+                $replaced_content .= $default;
             }else{
-                array_push( $to_replace, $value );
+                $replaced_content .= $value;
             }
+
+            $content_position = $tag_position + strlen( $tag );
 
         }
 
-        $content = str_ireplace( $cp_tags, $to_replace, $content );
+        $content = $replaced_content . substr( $content, $content_position );
 
         return $content;
 
@@ -367,6 +383,79 @@ final class Shortcoder{
         }
 
         return $content;
+
+    }
+
+    private static function update_html_context( $content, $start, $end, &$in_tag, &$quote, &$in_comment ){
+
+        $i = $start;
+
+        while( $i < $end ){
+            if( $in_comment ){
+                $comment_end = strpos( $content, '-->', $i );
+                if( $comment_end === false || $comment_end + 2 >= $end ){
+                    return;
+                }
+                $in_comment = false;
+                $i = $comment_end + 3;
+                continue;
+            }
+
+            if( !$in_tag ){
+
+                $tag_position = strpos( $content, '<', $i );
+                if( $tag_position === false || $tag_position >= $end ){
+                    return;
+                }
+
+                if( substr( $content, $tag_position, 4 ) == '<!--' ){
+                    $comment_end = strpos( $content, '-->', $tag_position + 4 );
+                    if( $comment_end === false || $comment_end + 2 >= $end ){
+                        $in_comment = true;
+                        return;
+                    }
+                    $i = $comment_end + 3;
+                    continue;
+                }
+
+                $tag_start = $tag_position + 1;
+                if( isset( $content[ $tag_start ] ) && $content[ $tag_start ] == '/' ){
+                    $tag_start++;
+                }
+                if( !isset( $content[ $tag_start ] ) || !preg_match( '/[a-zA-Z]/', $content[ $tag_start ] ) ){
+                    $i = $tag_position + 1;
+                    continue;
+                }
+
+                $in_tag = true;
+                $i = $tag_start;
+                continue;
+            }
+
+            if( $quote != '' ){
+                $quote_position = strpos( $content, $quote, $i );
+                if( $quote_position === false || $quote_position >= $end ){
+                    return;
+                }
+                $quote = '';
+                $i = $quote_position + 1;
+                continue;
+            }
+
+            $separator_offset = strcspn( $content, "\"'>", $i, $end - $i );
+            $separator_position = $i + $separator_offset;
+            if( $separator_position >= $end ){
+                return;
+            }
+
+            if( $content[ $separator_position ] == '>' ){
+                $in_tag = false;
+            }else{
+                $quote = $content[ $separator_position ];
+            }
+            $i = $separator_position + 1;
+
+        }
 
     }
 

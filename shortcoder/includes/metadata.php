@@ -136,7 +136,7 @@ class Shortcoder_Metadata{
             }elseif( is_search() ){
                 
                 $d = array(
-                    'title' => wp_title( '', false ),
+                    'title' => self::escape_shortcode_syntax( wp_title( '', false ) ),
                     'url' => get_search_link()
                 );
                 
@@ -144,7 +144,7 @@ class Shortcoder_Metadata{
                 
                 $d = array(
                     'title' => wp_title( '', false ),
-                    'url' => home_url( esc_url( $_SERVER['REQUEST_URI'] ) )
+                    'url' => self::escape_shortcode_syntax( home_url( esc_url( $_SERVER['REQUEST_URI'] ) ) )
                 );
                 
             }
@@ -227,6 +227,10 @@ class Shortcoder_Metadata{
 
         return $post->post_name;
 
+    }
+
+    private static function escape_shortcode_syntax( $value ){
+        return str_replace( array( '[', ']' ), array( '&#91;', '&#93;' ), $value );
     }
 
 }
